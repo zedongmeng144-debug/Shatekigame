@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>射的ゲーム 完全版（背景スクロール付き）</title>
+<style>
+  body {
+    margin: 0;
+    background: black;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+    flex-direction: column;
+    color: white;
+    font-family: sans-serif;
+  }
+  canvas {
+    image-rendering: pixelated;
+    touch-action: none;
+  }
+  #restartBtn {
+    display: none;
+    margin-top: 20px;
+    padding: 10px 20px;
+    font-size: 16px;
+    cursor: pointer;
+    border: none;
+    border-radius: 8px;
+    background: limegreen;
+    color: black;
+  }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<button id="restartBtn">リスタート</button>
+<script>
+const virtualWidth = 30;
+const virtualHeight = 40;
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const restartBtn = document.getElementById('restartBtn');
+let scale;
+function resizeCanvas(){
+  let winW=window.innerWidth, winH=window.innerHeight, ratio=virtualWidth/virtualHeight;
+  if(winW/winH>ratio){canvas.height=winH; canvas.width=winH*ratio;} 
+  else{canvas.width=winW; canvas.height=winW/ratio;}
+  scale=canvas.width/virtualWidth;
+}
+window.addEventListener('resize',resizeCanvas);
+resizeCanvas();
+
+// プレイヤー銃画像
+const imgPlayer = new Image();
+imgPlayer.src="https://justtime.jp/up/images/item/1zbxqf0wr2hwnv83wb0lzlk6pokk23.jpg";
+
+// 的画像
+const targetImages = [
+  "https://cdn.wikiwiki.jp/to/w/713271/Seikin/::ref/Seikin_0.png.webp?rev=9858fe5f0d5e9c3a217353875f35c815&t=20250211090156",
+  "https://yt3.googleusercontent.com/ytc/AIdro_kr_s-F9NtVPP0-nReIyODIVxjl11iG16azXyc8jBFkPx8=s900-c-k-c0x00ffffff-no-rj",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/Colorful_target.png/480px-Colorful_target.png"
+].map(src=>{let img=new Image(); img.src=src; return img;});
+
+// アイテム画像
+const itemImages = [
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Power-up_icon.png/64px-Power-up_icon.png",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Speed-up_icon.png/64px-Speed-up_icon.png",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/Double_icon.png/64px-Double_icon.png"
+].map(src=>{let img=new Image(); img.src=src; return img;});
+
+let player, recoil, bullets, targets, items, score, combo, stage, shootCooldown, fireRate, bulletSpeed, effects, stars, gameOver;
+function initGame(){
+  player={x:virtualWidth/2-1.5,y:virtualHeight-4,width:3,height:1};
+  recoil=0; bullets=[]; targets=[]; items=[]; effects=[]; score=0; combo=0; stage=1; shootCooldown=0; fireRate=15; bulletSpeed=0.8; gameOver=false;
+  restartBtn.style.display='none';
+  stars = Array.from({length:50},()=>({x:Math.random()*virtualWidth, y:Math.random()*virtualHeight, size:Math.random()*0.5+0.2}));
+}
+initGame();
+
+// 背景スクロール
+function drawBackground(){
+  ctx.fillStyle='black'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='white';
+  for(let s of stars){
+    ctx.fillRect(s.x*scale,s.y*scale,s.size*scale,s.size*scale);
+    s.y+=0.05; if(s.y>virtualHeight)s.y=0; 
+  }
+}
+
+// 的生成
+function spawnTarget(){
+  if(gameOver) return;
+  const types=[
+    {type:'normal',img:targetImages[0],score:10,speed:0.05},
+    {type:'rare',img:targetImages[1],score:50,speed:0.04},
+    {type:'bomb',img:targetImages[2],score:-30,speed:0.06}
+  ];
+  const choice=types[Math.floor(Math.random()*types.length)];
+  targets.push({x:Math.random()*(virtualWidth-3),y:-3,width:3,height:3,type:choice.type,img:choice.img,score:choice.score,speed:choice.speed});
+}
+setInterval(spawnTarget,800);
+
+// アイテム生成
+function spawnItem(x,y){
+  const types=['rapid','speed','double']; const choice=types[Math.floor(Math.random()*types.length)];
+  items.push({x,y,type:choice,img:itemImages[types.indexOf(choice)],speed:0.03});
+}
+
+// アイテム効果
+function applyItem(item){
+  effects.push({text:item.type.toUpperCase(),x:player.x,y:player.y-2,alpha:1});
+  if(item.type==='rapid') fireRate=Math.max(5,fireRate-5);
+  if(item.type==='speed') bulletSpeed+=0.3;
+  if(item.type==='double') score*=2;
+  setTimeout(()=>{fireRate=15; bulletSpeed=0.8;},5000);
+}
+
+// プレイヤー描画
+function drawPlayer(){
+  const recoilOffset=recoil*2;
+  ctx.drawImage(imgPlayer,player.x*scale,(player.y+recoilOffset)*scale,player.width*scale*1.5,player.height*scale*1.5);
+  if(recoil>0) recoil-=0.1;
+}
+
+// 射撃
+function shoot(vx=0){
+  if(shootCooldown<=0 && !gameOver){
+    bullets.push({x:player.x+player.width/2-0.25,y:player.y-1,vx:vx,vy:-bulletSpeed});
+    recoil=1; shootCooldown=fireRate;
+  }
+}
+
+// ゲームループ
+function gameLoop(){
+  drawBackground(); drawPlayer();
+
+  if(!gameOver){
+    // 弾
+    bullets=bullets.filter(b=>b.y>-2&&b.x>-2&&b.x<virtualWidth+2);
+    for(let b of bullets){b.y+=b.vy;b.x+=b.vx||0; ctx.fillStyle='yellow'; ctx.fillRect(b.x*scale,b.y*scale,0.5*scale,1*scale);}
+    if(shootCooldown>0) shootCooldown--;
+
+    // 的
+    targets=targets.filter(t=>t.y<virtualHeight);
+    for(let t of targets){t.y+=t.speed; ctx.drawImage(t.img,t.x*scale,t.y*scale,t.width*scale,t.height*scale);}
+
+    // アイテム
+    items=items.filter(i=>i.y<virtualHeight);
+    for(let it of items){it.y+=it.speed; ctx.drawImage(it.img,it.x*scale,it.y*scale,2*scale,2*scale);}
+
+    // 弾と的
+    for(let b of bullets){
+      for(let t of targets){
+        if(b.x<t.x+t.width && b.x+0.5>t.x && b.y<t.y+t.height && b.y+1>t.y){
+          score+=t.score; combo++;
+          effects.push({text:'HIT!',x:t.x,y:t.y,alpha:1});
+          if(t.type==='bomb') combo=0;
+          t.y=virtualHeight+1; b.y=-10;
+        }
+      }
+    }
+
+    // プレイヤーとアイテム
+    for(let it of items){
+      if(player.x<it.x+2 && player.x+player.width>it.x && player.y<it.y+2 && player.y+player.height>it.y){
+        applyItem(it); it.y=virtualHeight+1;
+      }
+    }
+
+    // プレイヤーと的衝突
+    for(let t of targets){
+      if(player.x<t.x+t.width && player.x+player.width>t.x && player.y<t.y+t.height && player.y+player.height>t.y){
+        gameOver=true; restartBtn.style.display='block';
+      }
+    }
+
+    // エフェクト
+    for(let e of effects){
+      ctx.globalAlpha=e.alpha;
+      ctx.fillStyle='cyan';
+      ctx.font=`${2*scale}px sans-serif`;
+      ctx.fillText(e.text,e.x*scale,e.y*scale);
+      e.y-=0.05; e.alpha-=0.02;
+    }
+    effects=effects.filter(e=>e.alpha>0);
+    ctx.globalAlpha=1;
+
+    // スコア
+    ctx.fillStyle='white'; ctx.font=`${2*scale}px sans-serif`;
+    ctx.fillText(`SCORE:${Math.floor(score)}`,2,2*scale); ctx.fillText(`COMBO:${combo}`,2,4*scale);
+    if(score>stage*100) stage++;
+  }else{
+    ctx.fillStyle='red'; ctx.font=`${3*scale}px sans-serif`;
+    ctx.fillText('GAME OVER',canvas.width/4,canvas.height/2);
+    ctx.fillText(`SCORE:${Math.floor(score)}`,canvas.width/4,canvas.height/2+3*scale);
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+gameLoop();
+
+// タッチ操作
+let touchStartX=null,touchStartY=null;
+canvas.addEventListener('touchstart',e=>{touchStartX=e.touches[0].clientX; touchStartY=e.touches[0].clientY; shoot();});
+canvas.addEventListener('touchmove',e=>{e.preventDefault();});
+canvas.addEventListener('touchend',e=>{
+  if(touchStartX===null||touchStartY===null) return;
+  let dx=e.changedTouches[0].clientX-touchStartX;
+  if(Math.abs(dx) > 20) shoot(dx > 0 ? 0.5 : -0.5);
+  touchStartX = null;
+  touchStartY = null;
+});
+
+// リスタートボタン
+restartBtn.addEventListener('click', () => initGame());
+</script>
+</body>
+</html>
